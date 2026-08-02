@@ -25,6 +25,10 @@ guarantee that the model didn't write the learner's answer itself.
 
 from __future__ import annotations
 
+import argparse
+import hmac
+import os
+from dataclasses import dataclass
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import Elicit, ElicitationResult, MCPServer, Resolve
@@ -420,8 +424,139 @@ strictly, and explain things only after I've got them wrong.
 """
 
 
-def main() -> None:
-    mcp.run()
+# --- running it -------------------------------------------------------------
+#
+# Two ways to run:
+#
+#   learning-mcp                                   stdio, for a local client
+#   learning-mcp --transport streamable-http ...    HTTP, for a hosted instance
+#
+# Auth applies only to the HTTP transport. stdio is a subprocess of the client
+# and exposes nothing to the network, so a token there would be theatre.
+
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+@dataclass(frozen=True)
+class Launch:
+    """A validated decision about how to run. Separated from actually running so
+    the fail-closed rule below can be tested without opening a socket."""
+
+    transport: str
+    host: str
+    port: int
+    token: str | None
+
+
+class BearerAuthMiddleware:
+    """Require `Authorization: Bearer <token>` on every HTTP request.
+
+    Deliberately not the SDK's `token_verifier`: that path requires full
+    `AuthSettings` (OAuth issuer and resource-server URLs) because it implements
+    an OAuth resource server. This instance has exactly one user and one shared
+    secret, and advertising OAuth metadata that doesn't work would be worse than
+    not advertising it.
+
+    Note this is enough for Claude Code and other CLI clients, which can send a
+    custom header. It is NOT enough for claude.ai custom connectors, whose UI
+    only accepts OAuth — that needs a real authorization server.
+    """
+
+    def __init__(self, app: Any, token: str) -> None:
+        self.app = app
+        self.expected = f"Bearer {token}"
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers = dict(scope.get("headers") or [])
+        presented = headers.get(b"authorization", b"").decode("latin-1")
+        # Constant-time: a timing oracle on a bearer token is a real leak.
+        if not hmac.compare_digest(presented, self.expected):
+            await send({
+                "type": "http.response.start",
+                "status": 401,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"www-authenticate", b'Bearer realm="learning-mcp"'),
+                ],
+            })
+            await send({"type": "http.response.body", "body": b'{"error":"unauthorized"}'})
+            return
+
+        await self.app(scope, receive, send)
+
+
+def plan_launch(argv: list[str] | None = None, env: dict[str, str] | None = None) -> Launch:
+    """Parse arguments and environment into a validated launch decision.
+
+    Exits with an error rather than starting an unauthenticated server on a
+    public interface. That case is silent and severe — an open URL is a
+    read/write handle on someone's entire learning history — so it fails closed
+    instead of warning.
+    """
+    env = os.environ if env is None else env
+
+    parser = argparse.ArgumentParser(
+        prog="learning-mcp",
+        description="An MCP server that teaches a topic through an enforced workflow.",
+    )
+    parser.add_argument(
+        "--transport",
+        choices=("stdio", "streamable-http"),
+        default=env.get("LEARNING_MCP_TRANSPORT", "stdio"),
+        help="stdio (default) for a local client; streamable-http to serve over the network.",
+    )
+    parser.add_argument(
+        "--host",
+        default=env.get("LEARNING_MCP_HOST", env.get("HOST", "127.0.0.1")),
+        help="Interface to bind. Default 127.0.0.1. Use 0.0.0.0 in a container.",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(env.get("LEARNING_MCP_PORT", env.get("PORT", "8000"))),
+        help="Port to bind. Default 8000. Honours $PORT, which most hosts inject.",
+    )
+    args = parser.parse_args(argv)
+
+    token = env.get("LEARNING_MCP_TOKEN") or None
+
+    if args.transport == "streamable-http" and args.host not in LOOPBACK_HOSTS and not token:
+        parser.error(
+            f"refusing to serve on {args.host} without authentication.\n"
+            "  Anyone who finds the URL could read and rewrite your learning history.\n"
+            "  Set LEARNING_MCP_TOKEN to a long random string, or bind 127.0.0.1 for\n"
+            "  local testing."
+        )
+
+    return Launch(transport=args.transport, host=args.host, port=args.port, token=token)
+
+
+def build_http_app(token: str | None = None) -> Any:
+    """The ASGI app, with auth wrapped around it when a token is configured.
+
+    `stateless_http=True` is safe here and wanted: sessions live in SQLite rows
+    rather than an in-memory map, and MRTR carries its resume state in the
+    request payload — so a restarted or replaced instance picks up where the
+    last one left off.
+    """
+    app = mcp.streamable_http_app(stateless_http=True)
+    return BearerAuthMiddleware(app, token) if token else app
+
+
+def main(argv: list[str] | None = None) -> None:
+    launch = plan_launch(argv)
+
+    if launch.transport == "stdio":
+        mcp.run()
+        return
+
+    import uvicorn
+
+    uvicorn.run(build_http_app(launch.token), host=launch.host, port=launch.port)
 
 
 if __name__ == "__main__":

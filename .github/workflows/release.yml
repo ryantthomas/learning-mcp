@@ -1,0 +1,65 @@
+name: release
+
+# Publishes to PyPI when a v* tag is pushed:
+#
+#     git tag v0.1.0 && git push origin v0.1.0
+#
+# Authentication is PyPI trusted publishing (OIDC) — there is no API token in
+# this repo and nothing to rotate or leak. It does require a one-time browser
+# step: on PyPI, add ryantthomas/learning-mcp as a trusted publisher for the
+# `learning-mcp` project, with workflow `release.yml` and environment `pypi`.
+# Without that, this job fails at the publish step with a permissions error.
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+
+  build:
+    # Never publish a tag whose tests don't pass.
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install build
+      - run: python -m build
+      - name: Check the tag matches the packaged version
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          WHEEL=$(ls dist/*.whl)
+          echo "tag=$TAG wheel=$WHEEL"
+          case "$WHEEL" in
+            *"-$TAG-"*) echo "version matches" ;;
+            *) echo "::error::tag $TAG does not match $WHEEL — bump version in pyproject.toml"; exit 1 ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write  # required for trusted publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

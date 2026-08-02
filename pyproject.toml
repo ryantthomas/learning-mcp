@@ -5,7 +5,25 @@ description = "An MCP server that teaches you a topic through an enforced pedago
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
+authors = [{ name = "Ryan Thomas", email = "ryanthomas624@gmail.com" }]
 keywords = ["mcp", "model-context-protocol", "learning", "spaced-repetition", "llm"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Education",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Education",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+[project.urls]
+Homepage = "https://github.com/ryantthomas/learning-mcp"
+Repository = "https://github.com/ryantthomas/learning-mcp"
+Issues = "https://github.com/ryantthomas/learning-mcp/issues"
 dependencies = [
     # 2.0 is the floor, not a preference: the drill loop uses MCPServer and the
     # Resolve/Elicit round trip, neither of which exists in the 1.x FastMCP API.

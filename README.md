@@ -45,41 +45,80 @@ ladder. Mastery additionally requires that one success landed a full day after a
 previous one — three right answers in a single sitting is short-term memory, and
 the gate says so.
 
-## The answer comes from you, not the model
+**The answer has to be yours.** During a drill the server suspends mid-call to
+collect your answer, which reaches the model as a tool result it did not author.
+It cannot ask a question and answer it on your behalf.
 
-During a drill the server suspends mid-tool-call to collect your answer, which
-then reaches the model as a tool result it did not author. It cannot ask a
-question and answer it on your behalf, and the question is recorded verbatim
-next to whatever verdict it gives.
-
-That suspension is a resolver (`Annotated[..., Resolve(...)]`). The SDK
-negotiates how it travels: on clients speaking MCP 2026-07-28 or later it
-becomes a **Multi Round-Trip Request** — the call returns `input_required` and
-resumes when the client retries with `input_responses` — and on older clients
-it falls back to a standalone elicitation mid-call. Same code either way.
-
-Clients supporting neither can still run the loop by asking in chat and passing
-the question and answer to `grade_drill`. That path works fine; it just loses
-the guarantee above.
-
-## Install
+## Running it
 
 Requires **MCP SDK 2.0+** — the drill loop uses `MCPServer` and the
 `Resolve`/`Elicit` round trip, neither of which exists in the 1.x FastMCP API.
 
-```bash
-pip install -e ".[dev]"
-```
+### Locally (start here)
 
-Register with a client:
+This is the right choice for almost everyone. The server runs as a subprocess of
+your client, your data stays on your disk, and there is nothing to secure.
 
 ```bash
+pip install learning-mcp          # or: pip install git+https://github.com/ryantthomas/learning-mcp
 claude mcp add learning -- learning-mcp
 ```
 
-## Storage
+Then ask it to teach you something.
 
-Everything lives under `~/.learn` (override with `LEARN_HOME`). SQLite is the
+### With Docker
+
+```bash
+docker build -t learning-mcp .
+docker run -p 8000:8000 \
+  -v learning-data:/data \
+  -e LEARNING_MCP_TOKEN="$(openssl rand -hex 32)" \
+  learning-mcp
+```
+
+**The volume is not optional.** Every topic, element and review date lives in one
+SQLite file under `/data`. Without a persistent volume the container starts
+empty every time, and you won't notice until the day you come back to review.
+
+### On your own cloud
+
+The Dockerfile is the only deploy artifact, deliberately — it works on Fly,
+Railway, Render, Cloud Run, or any VPS, and locks you into none of them. Two
+things actually matter:
+
+1. **Attach a persistent volume** and point `LEARN_HOME` at it (the image
+   defaults to `/data`). Platforms with ephemeral filesystems will silently
+   discard everything on restart.
+2. **Set `LEARNING_MCP_TOKEN`.** The server refuses to start on a non-loopback
+   interface without one. That's a deliberate fail-closed, not an obstacle to
+   work around — an open URL is a read/write handle on your entire learning
+   history.
+
+`$PORT` is honoured, so most platforms need no further configuration.
+
+## Authentication, honestly
+
+`LEARNING_MCP_TOKEN` enables `Authorization: Bearer <token>` on the HTTP
+transport. Configuration is per-instance, and each person runs their own — there
+is no multi-user mode and no notion of accounts.
+
+| Client | Works with a bearer token? |
+| --- | --- |
+| Local stdio (Claude Desktop, Claude Code) | N/A — no network exposure |
+| Claude Code against a remote URL | Yes, via `--header` |
+| Other CLI / custom MCP clients | Yes, if they can send a header |
+| **claude.ai and the mobile apps** | **No — the custom connector UI only accepts OAuth** |
+
+That last row is worth reading twice if your goal is studying on your phone.
+Claude's custom connector settings expose Authorization URL, Token URL, Client
+ID and Client Secret — there is no field for a static token or custom header. A
+bearer-token server cannot be registered there. Making that work needs a real
+OAuth authorization server; the SDK supports it via `auth_server_provider`, but
+this project doesn't implement one yet.
+
+## Where your data lives
+
+Everything is under `~/.learn` (override with `LEARN_HOME`). SQLite is the
 source of truth; markdown is a projection of it, so a topic stays readable and
 greppable without the tool.
 
@@ -91,6 +130,10 @@ greppable without the tool.
     elements/01-partitions.md
     progress.md
 ```
+
+**A hosted instance moves this off your machine.** The markdown mirror ends up on
+the server, where you can't grep or commit it. If those local files are the point
+for you, run stdio locally instead of deploying.
 
 The schema is deliberately graph-shaped — prerequisites and concepts are their
 own tables, never JSON on a row — so a Neo4j projection later is an export
@@ -112,5 +155,15 @@ step N.
 ## Development
 
 ```bash
+pip install -e ".[dev]"
 pytest
 ```
+
+The two tests worth knowing about, because they encode the whole point:
+
+- **the gate** — a malformed artifact must not advance the phase
+- **concealment** — a step's response must not contain any later step's text
+
+## License
+
+MIT.
