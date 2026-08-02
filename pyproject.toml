@@ -20,15 +20,18 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 
-[project.urls]
-Homepage = "https://github.com/ryantthomas/learning-mcp"
-Repository = "https://github.com/ryantthomas/learning-mcp"
-Issues = "https://github.com/ryantthomas/learning-mcp/issues"
 dependencies = [
     # 2.0 is the floor, not a preference: the drill loop uses MCPServer and the
     # Resolve/Elicit round trip, neither of which exists in the 1.x FastMCP API.
     "mcp[cli]>=2.0.0",
 ]
+
+# Sub-tables must come after every bare key of [project]: anything below a
+# [project.urls] header belongs to that table, not to [project].
+[project.urls]
+Homepage = "https://github.com/ryantthomas/learning-mcp"
+Repository = "https://github.com/ryantthomas/learning-mcp"
+Issues = "https://github.com/ryantthomas/learning-mcp/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
