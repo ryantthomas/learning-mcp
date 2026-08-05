@@ -11,3 +11,7 @@ build/
 # Never commit a personal learning history
 .learn/
 *.db
+
+# Secrets must never live in the repo — keep them in ~ or Secret Manager
+*.local
+*token*

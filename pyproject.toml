@@ -34,7 +34,10 @@ Repository = "https://github.com/ryantthomas/learning-mcp"
 Issues = "https://github.com/ryantthomas/learning-mcp/issues"
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+# Only needed when LEARN_DB_URL points at Postgres. Local installs use the
+# stdlib sqlite3 module and need nothing extra — that is deliberate.
+postgres = ["psycopg[binary]>=3.2"]
+dev = ["pytest>=8.0", "psycopg[binary]>=3.2"]
 
 [project.scripts]
 learning-mcp = "learning_mcp.server:main"
